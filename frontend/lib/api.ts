@@ -1,60 +1,79 @@
-import { MediaItem, FeedbackPaylaod, RemoveMatchPayload } from "./types/media";
+import { MediaItem, FeedbackPaylaod, PaginatedMediaResponse, OnboardingStatus, Account } from "./types/media";
 
-const BASE_URL = process.env.NEXT_PUBLIC_BACKEND_URL;
 
-export async function createUser(payload: {
-  google_id: string;
-  email: string;
-  email_verified: boolean;
-  name: string;
-  picture: string;
-}){
-    const res = await fetch (`${BASE_URL}/api/users`, {
-        method : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-    });
 
-    if (!res.ok) throw new Error(`createUser failed: ${res.status}`);
-    return res.json();
-}
-
-export async function getRec(google_id: string) : Promise<MediaItem> {
-    const res = await fetch(`${BASE_URL}/api/rec/${google_id}`, {cache:"no-store"});
-    if (!res.ok) throw new Error(`getRec failed: ${res.status}`);
+export async function getRec(limit = 3, exclude_ids: number[]): Promise<MediaItem[]> {
+  const params = new URLSearchParams({limit:String(limit)});
+  for (const id of exclude_ids){
+    params.append("exclude_ids",String(id));
+  }
+  const res = await fetch(`/api/rec?${params}`, {cache:"no-store"});
+  if (!res.ok) throw new Error(`getRec failed: ${res.status}`);
   return res.json();
 }
 
-export async function sendFeedback(payload: FeedbackPaylaod): Promise<MediaItem> {
-    const res = await fetch(`${BASE_URL}/api/feedback`, 
+export async function recordMediaDisplay(
+  mediaId: number,
+  eventId: string,
+): Promise<void> {
+  const res = await fetch("/api/displays", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      media_id: mediaId,
+      event_id: eventId,
+    }),
+    keepalive: true,
+  });
+
+  if (!res.ok) {
+    throw new Error(`recordMediaDisplay failed: ${res.status}`);
+  }
+}
+
+export async function sendFeedback(payload: FeedbackPaylaod): Promise<void> {
+    const res = await fetch(`/api/feedback`, 
                 {method : "POST", 
                  headers: {"Content-Type": "application/json"}, 
                  body: JSON.stringify(payload),});
 
         if (!res.ok) throw new Error(`sendFeedback failed: ${res.status}`);
-        return res.json();
 }
 
-export async function getMatches(google_id : string) : Promise<MediaItem[]>{
-    const res = await fetch(`${BASE_URL}/api/matches/${google_id}`,{cache:"no-store"});
-    if(!res.ok) throw new Error(`get Matches failed: ${res.status}`);
-    return res.json();
+export async function getLikedMedia(page: number, limit = 10): Promise<PaginatedMediaResponse> {
+
+  const res = await fetch(`/api/likes?page=${page}&limit=${limit}`,{cache: "no-store"},);
+  if (!res.ok){
+    throw new Error("Failed to fetch liked media");
+  }
+  
+  return res.json();
 }
 
-export async function removeMatch(payload: RemoveMatchPayload): Promise<void> {
-    const res = await fetch(`${BASE_URL}/api/matches`, {
+export async function unlikeMedia(mediaId: number): Promise<void> {
+    const res = await fetch(`/api/likes/${mediaId}`, {
         method: "DELETE",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify(payload),
     });
 
-    if (!res.ok) throw new Error(`removeMatch failed: ${res.status}`);
+    if (!res.ok) throw new Error(`unlikeMedia failed: ${res.status}`);
 }
 
-export async function searchMovies(query: string) {
-  const res = await fetch(
-    `http://127.0.0.1:8000/api/search?query=${encodeURIComponent(query)}&limit=10`
-  );
+export async function searchMovies(
+  query: string,
+  page: number,
+  limit = 10,
+): Promise<PaginatedMediaResponse> {
+  const params = new URLSearchParams({
+    query,
+    page: String(page),
+    limit: String(limit),
+  });
+
+  const res = await fetch(`/api/search?${params}`, {
+    cache: "no-store",
+  });
 
   if (!res.ok) {
     throw new Error("Failed to search movies");
@@ -63,22 +82,125 @@ export async function searchMovies(query: string) {
   return res.json();
 }
 
-export async function getLikedTitles(googleId: string): Promise<string[]> {
-  const res = await fetch(`http://localhost:8000/api/likes/${googleId}`);
-  if (!res.ok) throw new Error("Failed to fetch liked titles");
+export async function getLikedMediaIds(): Promise<number[]> {
+  const res = await fetch("/api/likes/ids", {cache: "no-store"});
+  if (!res.ok) throw new Error("Failed to fetch liked media Ids");
   return res.json();
 }
 
-export async function getLikedCount(googleId: string): Promise<number> {
-  const res = await fetch(`http://localhost:8000/api/likes/count/${googleId}`);
+export async function likeMedia(mediaId: number): Promise<void> {
+  const res = await fetch(`/api/likes`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({media_id: mediaId})
+  });
+  if (!res.ok) throw new Error("Failed to like media");
+}
+
+export async function getLikedCount(): Promise<number> {
+  const res = await fetch(`/api/likes/count`);
   if (!res.ok) throw new Error("Failed to fetch liked count");
   const data = await res.json();
   return data.count;
 }
 
-export async function undoFeedback(googleId: string): Promise<MediaItem> {
-  const res = await fetch (`${BASE_URL}/api/undo/${googleId}`);
+export async function undoFeedback(): Promise<void> {
+  const res = await fetch (`/api/undo`, {method: "POST"});
   if (!res.ok) throw new Error (`undoFeedback failed : ${res.status}`);
-  const media = await res.json();
-  return media;
+}
+
+
+export async function getOnboarding(): Promise<OnboardingStatus>{
+  const res = await fetch(`/api/onboarding`,{
+    cache: "no-store",
+  });
+
+  if (!res.ok){
+    throw new Error (`getOnboarding failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function saveOnboarding(genres: string[]): Promise<void>{
+  const res = await fetch(`/api/onboarding`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(genres),
+  });
+
+  if (!res.ok){
+    throw new Error (`SaveOnboarding failed: ${res.status}`);
+  }
+}
+
+export async function get_stats() : Promise<{
+  "liked": number;
+  "disliked": number;
+}>{
+  
+  const res = await fetch("/api/stats",{
+    cache: "no-store",
+  }
+  )
+  if (!res.ok){
+    throw new Error(`Failed to fetch stats: ${res.status}`);
+  }
+
+  return res.json();
+}
+
+export async function get_genre_stats(): Promise<Record<string, number>>{
+    
+    const res = await fetch("/api/stats/genres", {
+      cache: "no-store",
+    })
+    
+  if (!res.ok){
+    throw new Error(`Failed to fetch genre stats: ${res.status}`);
+  }
+    return res.json();
+}
+
+export async function get_streaming_stats(): Promise<Record<string, number>>{
+    
+    const res = await fetch("/api/stats/streaming", {
+      cache: "no-store",
+    })
+    
+  if (!res.ok){
+    throw new Error(`Failed to fetch streaming stats: ${res.status}`);
+  }
+    return res.json();
+}
+
+export async function getAccount(): Promise<Account> {
+  const res = await fetch("/api/account", {
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+
+    throw new Error(
+      data?.error || "Unable to load your account",
+    );
+  }
+
+  return res.json();
+}
+
+export async function deleteAccount(): Promise<void> {
+  const res = await fetch("/api/account", {
+    method: "DELETE",
+  });
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+
+    throw new Error(
+      data?.error || "Unable to delete your account",
+    );
+  }
 }

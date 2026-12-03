@@ -1,5 +1,7 @@
 export type MediaItem = {
-    media_type : "movie" | "tv" | "anime";
+    id: number;
+    media_type : "movie" | "tv";
+    is_anime?: boolean;
     title : string;
     overview : string;
     genres : string[];
@@ -9,14 +11,36 @@ export type MediaItem = {
     streaming_service?: string;
 }
 
+export function getMediaDisplayType(item: MediaItem) {
+    return item.is_anime ? "ANIME" : item.media_type.toUpperCase();
+}
+
 
 export type FeedbackPaylaod ={
-    google_id : string;
-    title : string;
+    media_id : number;
     action : "like" | "dislike";
 };
 
-export type RemoveMatchPayload = {
-    google_id : string;
-    title : string;
+export type PaginatedMediaResponse = {
+    items: MediaItem[];
+    page: number;
+    limit: number;
+    has_next: boolean;
+    total_pages: number;
+}
+
+export type OnboardingStatus = {
+    preferred_genres : string[];
+    onboarding_completed : boolean;
+}
+
+
+export type Account = {
+  id: number;
+  email: string;
+  email_verified: boolean;
+  name: string;
+  picture: string;
+  created_at: string;
+  providers: string[];
 };

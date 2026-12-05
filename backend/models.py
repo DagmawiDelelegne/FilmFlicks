@@ -44,6 +44,15 @@ class User(Base):
         server_default=func.now(),
     )
 
+class LikedListShare(Base):
+    __tablename__ = "liked_list_shares"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True,
+    )
+    token: Mapped[UUID] = mapped_column(Uuid, unique=True, nullable=False)
+
+
 class UserAuthAccount(Base):
     __tablename__ = "user_auth_accounts"
 

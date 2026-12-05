@@ -27,7 +27,7 @@ The current backend entry point is `backend/api_server_pg.py`. Older SQLite and 
 Start Docker Desktop's Linux engine. You will also need a Google OAuth client and, to collect a new catalog, a TMDB API read access token.
 
 ```bash
-git clone --branch pre_deployment_prep https://github.com/DagmawiDelelegne/FilmFlicks.git
+git clone https://github.com/DagmawiDelelegne/FilmFlicks.git
 cd FilmFlicks
 ```
 
@@ -87,7 +87,7 @@ docker compose up -d --build backend frontend
 
 ## Deployment
 
-[GitHub Actions](.github/workflows/ci.yml) runs backend tests, frontend lint/type checks, frontend tests, and a production build. Pushes to `pre_deployment_prep` also publish commit-tagged images to GHCR and deploy to EC2 through AWS Systems Manager.
+[GitHub Actions](.github/workflows/ci.yml) runs backend tests, frontend lint/type checks, frontend tests, and a production build. When those checks pass on a push to `main`, the workflow publishes commit-tagged images to GHCR and deploys to EC2 through AWS Systems Manager.
 
 [The deployment script](scripts/deploy.sh) backs up PostgreSQL and the previous configuration, checks container health, and attempts an app rollback if startup fails. Production uses `docker-compose.production.yml`, `Caddyfile`, and a private `.env.production` on the server.
 

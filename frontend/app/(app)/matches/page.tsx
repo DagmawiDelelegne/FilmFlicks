@@ -3,6 +3,8 @@
 import { useEffect, useId, useState } from "react";
 import { DetailsCard } from "@/components/DetailsCard";
 import { MediaCard } from "@/components/MediaCard";
+import { ShareLikedList } from "@/components/ShareLikedList";
+import { ShareTitleButton } from "@/components/ShareTitleButton";
 import Pagination from "@/components/Pagination";
 import { getLikedMedia, unlikeMedia } from "@/lib/api";
 import { MediaItem } from "@/lib/types/media";
@@ -69,17 +71,24 @@ export default function MatchesPage() {
 
   if (status === "unauthenticated") return null;
   if (status === "loading" || loading) return <div className="min-h-screen p-6 text-white">Loading...</div>;
-  if (matches.length === 0) return <div className="min-h-screen p-6 text-white">No liked media yet.</div>;
 
   return (
     <main className="min-h-screen bg-black text-white p-6">
-      <h1 className="text-2xl font-bold mb-6">Your Liked Media</h1>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold">Your Liked Media</h1>
+        <ShareLikedList />
+      </div>
+      {matches.length === 0 && <p className="text-sm text-white/70">No liked media yet.</p>}
       <div className="grid gap-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
         {matches.map((item) => (
           <div key={item.id} className="relative">
             <MediaCard
               item={item}
               onClick={() => setSelectedMatch(item)}
+            />
+            <ShareTitleButton
+              item={item}
+              className="absolute left-3 top-3 z-10 grid h-9 w-9 place-items-center rounded-md bg-black/70 text-white ring-1 ring-white/20 hover:bg-black focus-visible:outline-2 focus-visible:outline-white"
             />
             <button
               type="button"

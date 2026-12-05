@@ -1,9 +1,10 @@
 import os
 import secrets
-from fastapi import FastAPI, HTTPException, Depends, Header, Query, Request
+from uuid import UUID, uuid4
+from fastapi import FastAPI, HTTPException, Depends, Header, Path, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
-from sqlalchemy import select, case, desc, func
+from sqlalchemy import select, case, delete, desc, func
 from sqlalchemy.dialects.postgresql import insert
 from contextlib import asynccontextmanager
 from recommender import get_recommendations, build_recommender_index
@@ -11,9 +12,9 @@ from recommender import get_recommendations, build_recommender_index
 from dotenv import load_dotenv
 
 from schemas import MediaItem,OAuthLoginIn,UserOut,LikePayload, PaginatedMediaResponse, FeedbackPayload, AccountOut
-from schemas import MediaDisplayIn, MediaDisplayOut
+from schemas import LikedListShareStatus, MediaDisplayIn, MediaDisplayOut, MediaType
 from models import Media, User, UserAuthAccount, UserMediaFeedback, LatestFeedback
-from models import MediaDisplay
+from models import LikedListShare, MediaDisplay
 from database import sessionLocal
 from helpers import (
     get_preference_categories,
@@ -241,14 +242,26 @@ def liked_media(user_id: int,
                 limit : int = Query(default=10, ge=1, le=50),
                 _: bool = Depends(require_internal_secret),
                 db: Session = Depends(get_db)):
+    return liked_media_page(db, user_id, page, limit)
+
+
+def liked_media_page(
+    db: Session, user_id: int, page: int, limit: int, *, shared: bool = False,
+) -> PaginatedMediaResponse:
     offset = (page - 1) * limit
-    statement = (
+    liked_titles = (
         select(Media)
         .join(UserMediaFeedback, UserMediaFeedback.media_id == Media.id)
         .where(
             UserMediaFeedback.user_id == user_id,
             UserMediaFeedback.feedback == "like",
         )
+    )
+    if shared:
+        liked_titles = liked_titles.where(Media.adult.is_(False))
+
+    statement = (
+        liked_titles
         .order_by(desc(UserMediaFeedback.created_at), Media.id)
         .offset(offset)
         .limit(limit+1)
@@ -257,12 +270,7 @@ def liked_media(user_id: int,
     media_results = db.scalars(statement).all()
     has_next = len(media_results) > limit
     page_items = media_results[:limit]
-    total = db.scalar(
-        select(func.count()).select_from(UserMediaFeedback).where(
-            UserMediaFeedback.user_id == user_id,
-            UserMediaFeedback.feedback == "like",
-        )
-    ) or 0
+    total = db.scalar(liked_titles.with_only_columns(func.count(), maintain_column_froms=True)) or 0
     return PaginatedMediaResponse(
         items=[media_to_api_item(media) for media in page_items],
         page=page,
@@ -270,6 +278,90 @@ def liked_media(user_id: int,
         has_next=has_next,
         total_pages=(total + limit - 1) // limit,
     )
+
+
+@api.get("/api/shares/liked-list/users/{user_id}", response_model=LikedListShareStatus)
+def liked_list_share_status(
+    user_id: int,
+    _=Depends(require_internal_secret),
+    db: Session = Depends(get_db),
+):
+    share = db.get(LikedListShare, user_id)
+    return LikedListShareStatus(token=share.token if share else None)
+
+
+@api.post("/api/shares/liked-list/users/{user_id}", response_model=LikedListShareStatus)
+def enable_liked_list_sharing(
+    user_id: int,
+    _=Depends(require_internal_secret),
+    db: Session = Depends(get_db),
+):
+    if db.get(User, user_id) is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    # Repeated enable requests keep the current link, even if they arrive together.
+    statement = (
+        insert(LikedListShare).values(user_id=user_id, token=uuid4())
+        .on_conflict_do_update(
+            index_elements=[LikedListShare.user_id],
+            set_={"token": LikedListShare.token},
+        )
+        .returning(LikedListShare.token)
+    )
+    token = db.execute(statement).scalar_one()
+    db.commit()
+    return LikedListShareStatus(token=token)
+
+
+@api.delete("/api/shares/liked-list/users/{user_id}", response_model=LikedListShareStatus)
+def disable_liked_list_sharing(
+    user_id: int,
+    _=Depends(require_internal_secret),
+    db: Session = Depends(get_db),
+):
+    db.execute(delete(LikedListShare).where(LikedListShare.user_id == user_id))
+    db.commit()
+    return LikedListShareStatus()
+
+
+def require_share_viewer(
+    viewer_id: int = Query(gt=0, le=2_147_483_647),
+    _=Depends(require_internal_secret),
+    db: Session = Depends(get_db),
+):
+    if db.get(User, viewer_id) is None:
+        raise HTTPException(status_code=401, detail="Account not found")
+
+
+@api.get("/api/shares/liked-list/{token}", response_model=PaginatedMediaResponse)
+def view_liked_list_share(
+    token: UUID,
+    page: int = Query(default=1, ge=1, le=100_000),
+    limit: int = Query(default=12, ge=1, le=50),
+    _=Depends(require_share_viewer),
+    db: Session = Depends(get_db),
+):
+    user_id = db.scalar(select(LikedListShare.user_id).where(LikedListShare.token == token))
+    if user_id is None:
+        raise HTTPException(status_code=404, detail="This liked list link is unavailable")
+    return liked_media_page(db, user_id, page, limit, shared=True)
+
+
+@api.get("/api/shares/titles/{media_type}/{tmdb_id}", response_model=MediaItem)
+def view_title_share(
+    media_type: MediaType,
+    tmdb_id: int = Path(gt=0, le=2_147_483_647),
+    _=Depends(require_share_viewer),
+    db: Session = Depends(get_db),
+):
+    media = db.scalar(select(Media).where(
+        Media.media_type == media_type,
+        Media.tmdb_id == tmdb_id,
+        Media.adult.is_(False),
+    ))
+    if media is None:
+        raise HTTPException(status_code=404, detail="Title not found")
+    return media_to_api_item(media)
 
 # updates or addes to the user's feedback table
 @api.post("/api/likes")

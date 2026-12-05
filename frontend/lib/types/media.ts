@@ -1,5 +1,6 @@
 export type MediaItem = {
     id: number;
+    tmdb_id: number;
     media_type : "movie" | "tv";
     is_anime?: boolean;
     title : string;

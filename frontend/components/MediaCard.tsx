@@ -1,5 +1,6 @@
 "use client";
 
+import { Info } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
@@ -58,6 +59,16 @@ export function MediaCard({ item, onClick, disableLink = false, layout = "defaul
           }}
         />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/10 to-transparent" />
+
+        {onClick && (
+          <span
+            aria-hidden="true"
+            className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-1.5 text-xs font-medium text-white"
+          >
+            <Info size={14} />
+            View details
+          </span>
+        )}
 
         <div className="absolute inset-x-0 bottom-0 p-3 text-left sm:p-4">
           <h2
@@ -146,7 +157,8 @@ export function MediaCard({ item, onClick, disableLink = false, layout = "defaul
       <button
         type="button"
         onClick={onClick}
-        className={`${className} cursor-pointer border-0 p-0 text-left`}
+        className={`${className} cursor-pointer border-0 p-0 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`}
+        aria-label={isDiscovery ? `View details for ${item.title}` : undefined}
         aria-haspopup="dialog"
       >
         {cardContent}

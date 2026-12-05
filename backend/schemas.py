@@ -7,6 +7,7 @@ OAuthProvider = Literal["google","github","instagram"]
 
 class MediaItem(BaseModel):
     id: int
+    tmdb_id: int
     title: str
     overview: str = ""
     genres: List[str] = []
@@ -23,6 +24,10 @@ class PaginatedMediaResponse(BaseModel):
     limit: int
     has_next: bool
     total_pages: int
+
+
+class LikedListShareStatus(BaseModel):
+    token: UUID | None = None
 
 class OAuthLoginIn(BaseModel):
     provider: OAuthProvider

@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { MediaCard } from "@/components/MediaCard";
 import { DetailsCard } from "@/components/DetailsCard";
-import { Heart, X, ArrowRight, RotateCcw, Undo2, Info } from "lucide-react";
+import { ShareTitleButton } from "@/components/ShareTitleButton";
+import { Heart, X, ArrowRight, RotateCcw, Undo2 } from "lucide-react";
 import { getRec, sendFeedback, getOnboarding, saveOnboarding, undoFeedback, recordMediaDisplay } from "@/lib/api";
 import type { MediaItem, OnboardingStatus } from "@/lib/types/media";
 import { useSession } from "next-auth/react";
@@ -358,10 +359,14 @@ export default function DiscoveryPage() {
       className="mx-auto flex h-[calc(100dvh-5rem)] w-full max-w-lg flex-col gap-3 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] text-white"
     >
       <div ref={cardArea} className="min-h-0 flex-1">
-        <MediaCard item={item} disableLink layout="discovery" />
+        <MediaCard
+          item={item}
+          layout="discovery"
+          onClick={() => detailsDialog.current?.showModal()}
+        />
       </div>
 
-      <div className="flex h-12 shrink-0 items-center justify-center gap-4">
+      <div className="flex h-12 shrink-0 items-center justify-center gap-2 sm:gap-4">
         <button
           type="button"
           onClick={() => handleFeedback("dislike")}
@@ -396,16 +401,7 @@ export default function DiscoveryPage() {
           <Heart size={26} />
         </button>
 
-        <button
-          type="button"
-          onClick={() => detailsDialog.current?.showModal()}
-          className={`${actionClass} bg-white/10 hover:bg-white/20`}
-          aria-label="Show media details"
-          title="Show media details"
-          aria-haspopup="dialog"
-        >
-          <Info size={22} />
-        </button>
+        <ShareTitleButton item={item} className={`${actionClass} bg-white/10 hover:bg-white/20`} />
       </div>
 
       <dialog

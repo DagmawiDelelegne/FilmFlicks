@@ -103,7 +103,7 @@ jobs:
   publish:
     name: Publish Docker images
     needs: [backend, frontend]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/pre_deployment_prep'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -159,7 +159,7 @@ jobs:
   deploy:
     name: Deploy to EC2
     needs: [publish]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/pre_deployment_prep'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 

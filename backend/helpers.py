@@ -66,6 +66,7 @@ def format_date(value: date | None) -> str:
 def media_to_api_item(media: Media) -> MediaItem :
     return MediaItem(
         id=media.id,
+        tmdb_id=media.tmdb_id,
         title=media.title,
         overview=media.overview,
         genres=get_preference_categories(media.genres, media.is_anime),

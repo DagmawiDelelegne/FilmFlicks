@@ -180,3 +180,16 @@ class UserMediaFeedback(Base):
     __table_args__ = (
         CheckConstraint("feedback IN ('like', 'dislike')", name="valid_user_media_feedback"),
     )
+
+class AccountLink(Base):
+    __tablename__ = "account_link"
+
+    user_a_id : Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    user_b_id : Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    requested_by : Mapped[int] = mapped_column()
+    linked_status : Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"))
+
+    __table_args__ = (
+        CheckConstraint("requested_by IN (user_a_id, user_b_id)", name="check_sender"),
+        CheckConstraint("user_a_id < user_b_id")
+    )

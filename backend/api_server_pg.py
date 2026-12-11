@@ -11,10 +11,10 @@ from recommender import get_recommendations, build_recommender_index
 
 from dotenv import load_dotenv
 
-from schemas import MediaItem,OAuthLoginIn,UserOut,LikePayload, PaginatedMediaResponse, FeedbackPayload, AccountOut
+from schemas import MediaItem,OAuthLoginIn,UserOut,LikePayload, PaginatedMediaResponse, FeedbackPayload, AccountOut, AccountsLinkPayload
 from schemas import LikedListShareStatus, MediaDisplayIn, MediaDisplayOut, MediaType
 from models import Media, User, UserAuthAccount, UserMediaFeedback, LatestFeedback
-from models import LikedListShare, MediaDisplay
+from models import LikedListShare, MediaDisplay, AccountLink
 from database import sessionLocal
 from helpers import (
     get_preference_categories,
@@ -696,3 +696,84 @@ def feedback_stat(user_id : int,
             counts["disliked"] += 1
 
     return counts
+
+
+@api.post("/api/accounts-links")
+def accounts_link(payload: AccountsLinkPayload,
+                  _: bool = Depends(require_internal_secret),
+                  db: Session = Depends(get_db)):
+    user_a_id, user_b_id = sorted((payload.requester_id,payload.recipient_id))
+    existing_link = db.get(AccountLink, (user_a_id, user_b_id))
+
+    if existing_link is not None:
+        return {"linked_status": existing_link.linked_status}
+
+    new_link = AccountLink(
+        user_a_id=user_a_id,
+        user_b_id=user_b_id,
+        requested_by = payload.requester_id,
+    )
+
+    db.add(new_link)
+    db.commit()
+    return {"linked_status": False}
+
+@api.patch("/api/accounts-links")
+def link_accept(payload: AccountsLinkPayload,
+                _: bool = Depends(require_internal_secret),
+                db: Session = Depends(get_db)):
+    user_a_id, user_b_id = sorted((payload.requester_id, payload.recipient_id))
+    existing_link = db.get(AccountLink, (user_a_id,user_b_id))
+
+    if existing_link is not None:
+        if payload.recipient_id != existing_link.requested_by:
+            existing_link.linked_status = True
+            db.commit()
+            return {"linked_status": True}
+        elif payload.recipient_id == existing_link.requested_by:
+            raise HTTPException(status_code=403, detail="Only the recipient can accept")
+
+    raise HTTPException(status_code=404, detail="Link request doesn't exist")
+
+@api.delete("/api/accounts-unlink")
+def accounts_unlink(payload: AccountsLinkPayload,
+                    _: bool = Depends(require_internal_secret),
+                    db: Session = Depends(get_db)):
+    user_a_id, user_b_id = sorted((payload.requester_id, payload.recipient_id))
+    existing_link = db.get(AccountLink, (user_a_id,user_b_id))
+    
+    if existing_link is not None:
+        db.delete(existing_link)
+        db.commit()
+        return {"ok": True}
+    
+    raise HTTPException(status_code=404, detail="Accounts are not linked")
+
+
+@api.get("/api/mutual-likes", response_model=list[MediaItem])
+def mutual_likes(
+    requester_id: int,
+    recipient_id: int,
+    _: bool = Depends(require_internal_secret),
+    db: Session = Depends(get_db),
+):
+    user_a_id, user_b_id = sorted((requester_id, recipient_id))
+    existing_link = db.get(AccountLink, (user_a_id, user_b_id))
+    if existing_link is None or not existing_link.linked_status:
+        raise HTTPException(
+            status_code=403,
+            detail="An accepted account link is required to view mutual likes.",
+        )
+
+    statement = (
+        select(Media)
+        .join(UserMediaFeedback, UserMediaFeedback.media_id == Media.id)
+        .where(
+            UserMediaFeedback.user_id.in_((requester_id, recipient_id)),
+            UserMediaFeedback.feedback == "like",
+        )
+        .group_by(Media.id)
+        .having(func.count() == 2)
+        .order_by(func.max(UserMediaFeedback.created_at).desc(), Media.id)
+    )
+    return [media_to_api_item(media) for media in db.scalars(statement)]

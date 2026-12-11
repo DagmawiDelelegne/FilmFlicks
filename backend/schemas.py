@@ -68,3 +68,7 @@ class MediaDisplayOut(BaseModel):
     media_id: int
     event_id: UUID
     displayed_at: datetime
+
+class AccountsLinkPayload(BaseModel):
+    recipient_id: int
+    requester_id: int

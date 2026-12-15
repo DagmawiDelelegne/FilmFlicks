@@ -17,9 +17,21 @@ export function getMediaDisplayType(item: MediaItem) {
 }
 
 
+export type RecommendationSource =
+    | { mode: "genre_focus"; focused_genre: string }
+    | { mode: "mixed" | "exploration" | "cold_start"; focused_genre?: null };
+
+export type RecommendationItem = MediaItem & {
+    recommendation?: RecommendationSource;
+};
+
 export type FeedbackPaylaod ={
     media_id : number;
     action : "like" | "dislike";
+    display?: {
+        event_id: string;
+        recommendation?: RecommendationSource;
+    };
 };
 
 export type PaginatedMediaResponse = {

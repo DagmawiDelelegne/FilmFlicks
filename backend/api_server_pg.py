@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI, HTTPException, Depends, Header, Path, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
-from sqlalchemy import select, case, delete, desc, func
+from sqlalchemy import select, case, delete, desc, func, update
 from sqlalchemy.dialects.postgresql import insert
 from contextlib import asynccontextmanager
 from recommender import get_recommendations, build_recommender_index
@@ -12,7 +12,7 @@ from recommender import get_recommendations, build_recommender_index
 from dotenv import load_dotenv
 
 from schemas import MediaItem,OAuthLoginIn,UserOut,LikePayload, PaginatedMediaResponse, FeedbackPayload, AccountOut, AccountsLinkPayload
-from schemas import LikedListShareStatus, MediaDisplayIn, MediaDisplayOut, MediaType
+from schemas import DisplayAttribution, LikedListShareStatus, MediaDisplayIn, MediaDisplayOut, MediaType, RecommendationItem
 from models import Media, User, UserAuthAccount, UserMediaFeedback, LatestFeedback
 from models import LikedListShare, MediaDisplay, AccountLink
 from database import sessionLocal
@@ -410,7 +410,7 @@ def liked_count(
     return {"count": count or 0}
 
 
-@api.get("/api/rec/{user_id}", response_model=list[MediaItem])
+@api.get("/api/rec/{user_id}", response_model=list[RecommendationItem])
 def recommended_media(
     user_id: int,
     request: Request,
@@ -425,7 +425,51 @@ def recommended_media(
         limit=limit,
         exclude_ids=exclude_ids
         )
-    return [media_to_api_item(media) for media in recommendations]
+    return [
+        RecommendationItem(**media_to_api_item(media).model_dump(), recommendation=source)
+        for media, source in recommendations
+    ]
+
+
+def get_or_create_display(
+    user_id: int,
+    media_id: int,
+    attribution: DisplayAttribution,
+    db: Session,
+) -> int:
+    source = attribution.recommendation
+    statement = (
+        insert(MediaDisplay)
+        .values(
+            user_id=user_id,
+            media_id=media_id,
+            event_id=attribution.event_id,
+            selection_mode=source.mode if source else None,
+            focused_genre=source.focused_genre if source else None,
+        )
+        .on_conflict_do_nothing(
+            constraint="uq_media_displays_user_event",
+        )
+        .returning(MediaDisplay.id)
+    )
+
+    display_id = db.scalar(statement)
+
+    if display_id is not None:
+        return display_id
+
+    existing = db.execute(
+        select(MediaDisplay.id, MediaDisplay.media_id).where(
+            MediaDisplay.user_id == user_id,
+            MediaDisplay.event_id == attribution.event_id,
+        )
+    ).one()
+    if existing.media_id != media_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Event ID already belongs to another media item",
+        )
+    return existing.id
 
 
 @api.post("/api/displays/{user_id}", response_model=dict[str, bool])
@@ -441,34 +485,7 @@ def record_display(
     if db.get(Media, payload.media_id) is None:
         raise HTTPException(status_code=404, detail="Media not found")
 
-    statement = (
-        insert(MediaDisplay)
-        .values(
-            user_id=user_id,
-            media_id=payload.media_id,
-            event_id=payload.event_id,
-        )
-        .on_conflict_do_nothing(
-            constraint="uq_media_displays_user_event",
-        )
-        .returning(MediaDisplay.id)
-    )
-
-    display_id = db.scalar(statement)
-
-    if display_id is None:
-        existing_media_id = db.scalar(
-            select(MediaDisplay.media_id).where(
-                MediaDisplay.user_id == user_id,
-                MediaDisplay.event_id == payload.event_id,
-            )
-        )
-        if existing_media_id != payload.media_id:
-            raise HTTPException(
-                status_code=409,
-                detail="Event ID already belongs to another media item",
-            )
-
+    get_or_create_display(user_id, payload.media_id, payload, db)
     db.commit()
     return {"ok": True}
 
@@ -500,7 +517,8 @@ def save_feedback(
     _: bool = Depends(require_internal_secret),
     db: Session = Depends(get_db),
 ):
-    user = db.get(User, payload.user_id)
+    # Serialize swipes and Undo while allowing display inserts to reference the user.
+    user = db.get(User, payload.user_id, with_for_update={"key_share": True})
 
     if user is None:
         raise HTTPException(
@@ -512,6 +530,13 @@ def save_feedback(
 
     if not media:
         raise HTTPException(status_code=404, detail="Media not found")
+
+    display_id = None
+    if payload.display is not None:
+        display_id = get_or_create_display(payload.user_id, payload.media_id, payload.display, db)
+        db.execute(
+            update(MediaDisplay).where(MediaDisplay.id == display_id).values(feedback=payload.feedback)
+        )
 
     feedback = db.get(UserMediaFeedback, (payload.user_id, payload.media_id))
 
@@ -531,11 +556,13 @@ def save_feedback(
         latest_feedback.media_id = payload.media_id
         latest_feedback.feedback = payload.feedback
         latest_feedback.updated_at = func.now()
+        latest_feedback.display_id = display_id
     else:
         latest_feedback = LatestFeedback(
             user_id=payload.user_id,
             media_id=payload.media_id,
             feedback=payload.feedback,
+            display_id=display_id,
         )
         db.add(latest_feedback)
 
@@ -549,6 +576,7 @@ def undo_latest_feedback(
     _: bool = Depends(require_internal_secret),
     db: Session = Depends(get_db),
 ):
+    db.get(User, user_id, with_for_update={"key_share": True})
     latest_feedback = db.get(LatestFeedback, user_id)
 
     if not latest_feedback:
@@ -558,6 +586,13 @@ def undo_latest_feedback(
 
     if feedback and feedback.feedback == latest_feedback.feedback:
         db.delete(feedback)
+
+    if latest_feedback.display_id is not None:
+        db.execute(
+            update(MediaDisplay)
+            .where(MediaDisplay.id == latest_feedback.display_id, MediaDisplay.user_id == user_id)
+            .values(feedback=None)
+        )
 
     db.delete(latest_feedback)
     db.commit()

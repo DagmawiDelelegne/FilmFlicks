@@ -1,5 +1,20 @@
+from sqlalchemy import text
+
 from database import engine, Base
 import models
 
-Base.metadata.create_all(bind=engine)
-print ("Table created")
+with engine.begin() as connection:
+    Base.metadata.create_all(bind=connection)
+    connection.execute(text("""
+        ALTER TABLE media_displays
+            ADD COLUMN IF NOT EXISTS selection_mode TEXT,
+            ADD COLUMN IF NOT EXISTS focused_genre TEXT,
+            ADD COLUMN IF NOT EXISTS feedback TEXT
+    """))
+    connection.execute(text("""
+        ALTER TABLE latest_feedback
+            ADD COLUMN IF NOT EXISTS display_id INTEGER
+                REFERENCES media_displays(id) ON DELETE SET NULL
+    """))
+
+print("Tables are up to date")

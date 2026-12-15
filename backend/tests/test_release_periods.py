@@ -146,6 +146,10 @@ class RecommendationReleaseIntegrationTests(unittest.TestCase):
         ):
             cls.rows.append(SimpleNamespace(
                 id=media_id,
+                title="",
+                original_language="",
+                media_type="movie",
+                popularity=0,
                 genres=[genre],
                 keywords=["rescue"] if genre == "Action" else ["wedding"],
                 overview=("A hero rescues a friend." if genre == "Action"
@@ -168,10 +172,11 @@ class RecommendationReleaseIntegrationTests(unittest.TestCase):
         ]
         db.scalars.return_value.all.return_value = self.rows
         with patch.object(recommender, "random", random.Random(0)):
-            return recommender.get_recommendations(
+            picks = recommender.get_recommendations(
                 user_id=1, db=db, index=self.index, limit=limit,
                 exclude_ids=excluded,
             )
+        return [media for media, _ in picks]
 
     def test_older_preferring_user_selects_the_older_relevant_candidate(self):
         result = self.recommendations(liked_id=10, disliked_id=20)

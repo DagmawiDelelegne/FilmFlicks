@@ -1,8 +1,8 @@
-import { MediaItem, FeedbackPaylaod, PaginatedMediaResponse, OnboardingStatus, Account } from "./types/media";
+import type { FeedbackPaylaod, PaginatedMediaResponse, OnboardingStatus, Account, RecommendationItem, RecommendationSource } from "./types/media";
 
 
 
-export async function getRec(limit = 3, exclude_ids: number[]): Promise<MediaItem[]> {
+export async function getRec(limit = 3, exclude_ids: number[]): Promise<RecommendationItem[]> {
   const params = new URLSearchParams({limit:String(limit)});
   for (const id of exclude_ids){
     params.append("exclude_ids",String(id));
@@ -15,6 +15,7 @@ export async function getRec(limit = 3, exclude_ids: number[]): Promise<MediaIte
 export async function recordMediaDisplay(
   mediaId: number,
   eventId: string,
+  recommendation?: RecommendationSource,
 ): Promise<void> {
   const res = await fetch("/api/displays", {
     method: "POST",
@@ -24,6 +25,7 @@ export async function recordMediaDisplay(
     body: JSON.stringify({
       media_id: mediaId,
       event_id: eventId,
+      recommendation,
     }),
     keepalive: true,
   });

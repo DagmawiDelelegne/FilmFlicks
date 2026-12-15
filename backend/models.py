@@ -130,6 +130,9 @@ class MediaDisplay(Base):
         nullable=False,
     )
     event_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    selection_mode: Mapped[str | None] = mapped_column(Text)
+    focused_genre: Mapped[str | None] = mapped_column(Text)
+    feedback: Mapped[str | None] = mapped_column(Text)
     displayed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -156,6 +159,9 @@ class LatestFeedback(Base):
     user_id : Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"),primary_key=True)
     media_id: Mapped[int] = mapped_column(ForeignKey("media.id", ondelete="CASCADE"), nullable=False)
     feedback: Mapped[str] = mapped_column(Text, nullable=False)
+    display_id: Mapped[int | None] = mapped_column(
+        ForeignKey("media_displays.id", ondelete="SET NULL")
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,
         nullable=False,

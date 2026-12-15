@@ -23,7 +23,7 @@ export async function POST(request: Request) {
         return missingBackendEnvResponse();
     }
 
-    const {media_id, action} = await request.json();
+    const {media_id, action, display} = await request.json();
 
     const res = await fetch(`${backendUrl}/api/feedback`,{
         method: "POST",
@@ -35,7 +35,8 @@ export async function POST(request: Request) {
             { 
                 user_id: session.user.id,
                 media_id,
-                feedback: action
+                feedback: action,
+                display,
             }
         ),
     });

@@ -29,6 +29,7 @@ with patch.dict(os.environ, {
     from database import Base
     from helpers import get_recent_displays
     from models import LatestFeedback, Media, MediaDisplay, User, UserMediaFeedback
+    from recommender import get_focused_genre_like_rates
 
 
 class DisplayValidationTests(unittest.TestCase):
@@ -67,6 +68,8 @@ class DisplayValidationTests(unittest.TestCase):
             {"media_id": -1, "event_id": str(uuid4())},
             {"media_id": 10, "event_id": "not-a-uuid"},
             {"media_id": 10},
+            {**self.payload, "recommendation": {"mode": "genre_focus"}},
+            {**self.payload, "recommendation": {"mode": "mixed", "focused_genre": "Action"}},
         ):
             with self.subTest(payload=payload):
                 response = self.client.post(
@@ -174,12 +177,26 @@ class DisplayPostgresTests(unittest.TestCase):
         self.secret_patch.stop()
         api_server_pg.api.dependency_overrides = self.overrides
 
-    def record(self, media_id=10, event_id=None, user_id=1):
+    def record(self, media_id=10, event_id=None, user_id=1, recommendation=None):
         return self.client.post(
             f"/api/displays/{user_id}",
-            json={"media_id": media_id, "event_id": str(event_id or uuid4())},
+            json={
+                "media_id": media_id, "event_id": str(event_id or uuid4()),
+                "recommendation": recommendation,
+            },
             headers=self.headers,
         )
+
+    def swipe(self, media_id, event_id, recommendation, feedback="like"):
+        response = self.client.post(
+            "/api/feedback",
+            json={
+                "user_id": 1, "media_id": media_id, "feedback": feedback,
+                "display": {"event_id": str(event_id), "recommendation": recommendation},
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
 
     def history(self, user_id=1, limit=20):
         response = self.client.get(
@@ -293,6 +310,56 @@ class DisplayPostgresTests(unittest.TestCase):
         with Session(self.engine) as db:
             for model in (UserMediaFeedback, LatestFeedback):
                 self.assertEqual(db.scalar(select(func.count()).select_from(model)), 0)
+
+    def test_focused_swipe_before_display_is_recorded_once_and_undo_clears_it(self):
+        event_id = uuid4()
+        source = {"mode": "genre_focus", "focused_genre": "Action"}
+        self.swipe(10, event_id, source)
+        self.assertEqual(self.record(event_id=event_id, recommendation=source).status_code, 200)
+        self.assertEqual(len(self.history()), 1)
+
+        with Session(self.engine) as db:
+            self.assertEqual(get_focused_genre_like_rates(1, db), {"Action": 6 / 11})
+            self.assertEqual(get_focused_genre_like_rates(2, db), {})
+
+        response = self.client.post("/api/undo/1", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(self.history()), 1)
+        with Session(self.engine) as db:
+            self.assertEqual(get_focused_genre_like_rates(1, db), {})
+            self.assertIsNone(db.get(UserMediaFeedback, (1, 10)))
+
+    def test_only_reacted_to_focused_displays_teach_the_genre_split(self):
+        focused_event = uuid4()
+        source = {"mode": "genre_focus", "focused_genre": "Action"}
+        self.assertEqual(self.record(event_id=focused_event, recommendation=source).status_code, 200)
+        self.assertEqual(self.record(media_id=11, recommendation=source).status_code, 200)
+        self.swipe(10, focused_event, source, feedback="dislike")
+        for mode in ("mixed", "exploration", "cold_start"):
+            self.swipe(11, uuid4(), {"mode": mode})
+        self.swipe(11, uuid4(), None)
+
+        with Session(self.engine) as db:
+            self.assertEqual(get_focused_genre_like_rates(1, db), {"Action": 5 / 11})
+            self.assertEqual(db.get(UserMediaFeedback, (1, 11)).feedback, "like")
+
+    def test_discovery_excludes_real_swipes_and_queued_titles_and_recovers_on_undo(self):
+        with Session(self.engine) as db:
+            index = api_server_pg.build_recommender_index(db)
+        with patch.object(api_server_pg.api.state, "recommender_index", index, create=True):
+            response = self.client.get("/api/rec/1?exclude_ids=11", headers=self.headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            [card] = response.json()
+            self.assertEqual(card["id"], 10)
+            self.assertEqual(card["recommendation"]["mode"], "cold_start")
+            self.swipe(10, uuid4(), card["recommendation"])
+
+            [next_card] = self.client.get("/api/rec/1", headers=self.headers).json()
+            self.assertEqual(next_card["id"], 11)
+            self.assertIn(next_card["recommendation"]["mode"], ("mixed", "exploration"))
+            self.assertEqual(self.client.post("/api/undo/1", headers=self.headers).status_code, 200)
+            restored = self.client.get("/api/rec/1", headers=self.headers).json()
+            self.assertEqual({item["id"] for item in restored}, {10, 11})
 
 
 if __name__ == "__main__":

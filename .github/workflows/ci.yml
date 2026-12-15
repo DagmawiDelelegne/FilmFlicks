@@ -96,7 +96,7 @@ jobs:
         run: npx tsc --noEmit --incremental false
 
       - name: Run frontend tests
-        run: node --test tests/display-api.test.mjs
+        run: node --test tests/*.test.mjs
 
       - name: Build frontend
         run: npm run build

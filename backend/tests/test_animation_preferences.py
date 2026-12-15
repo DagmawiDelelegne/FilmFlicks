@@ -97,6 +97,11 @@ class RecommenderCategoryTests(unittest.TestCase):
                             is_anime=False, vote_average=8.0, vote_count=100,
                             release_date=date(2020, 1, 1)),
         ]
+        for row in cls.rows:
+            row.title = ""
+            row.original_language = ""
+            row.media_type = "movie"
+            row.popularity = 0
         original = copy.deepcopy([row.genres for row in cls.rows])
         db = MagicMock()
         db.execute.return_value.all.return_value = cls.rows
@@ -128,7 +133,7 @@ class RecommenderCategoryTests(unittest.TestCase):
             scores, scores, self.index, set(), set(), set(), 3,
             rng=random.Random(4),
         )
-        self.assertEqual([self.index["media_ids"][row] for row in rows], [30])
+        self.assertEqual([self.index["media_ids"][pick.row] for pick in rows], [30])
 
     def test_anime_onboarding_matches_only_anime(self):
         scores = recommender.get_genre_scores(["Anime"], self.index)
@@ -156,7 +161,82 @@ class RecommenderCategoryTests(unittest.TestCase):
             scores, scores, self.index, {10}, {10}, set(), 3,
             rng=random.Random(4),
         )
-        self.assertEqual([self.index["media_ids"][row] for row in rows], [20])
+        self.assertEqual([self.index["media_ids"][pick.row] for pick in rows], [20])
+
+    def test_selection_uses_the_mode_boundaries_and_ranks_within_the_genre(self):
+        scores = np.array([0.6, 0.8, 0.4, 0.9])
+        for draw, expected_row, mode in [
+            (0.199, 2, "exploration"), (0.20, 1, "genre_focus"),
+            (0.699, 1, "genre_focus"), (0.70, 3, "mixed"),
+        ]:
+            with self.subTest(draw=draw):
+                rng = MagicMock()
+                rng.random.return_value = draw
+                rng.choice.side_effect = lambda options: options[-1]
+                rng.choices.return_value = [0]
+
+                rows = recommender.select_recommendation_rows(
+                    scores, scores, self.index, set(), set(), set(), 1,
+                    rng=rng, preferred_genres=["Anime"],
+                )
+
+                self.assertEqual([pick.row for pick in rows], [expected_row])
+                self.assertEqual(rows[0].source.mode, mode)
+                self.assertEqual(rows[0].source.focused_genre, "Anime" if mode == "genre_focus" else None)
+
+    def test_genre_focus_falls_back_when_matching_titles_are_excluded(self):
+        scores = np.array([0.6, 0.8, 0.4, 0.9])
+        rng = MagicMock()
+        rng.random.return_value = 0.40
+
+        rows = recommender.select_recommendation_rows(
+            scores, scores, self.index, {10, 20}, set(), set(), 1,
+            rng=rng, preferred_genres=["Anime"],
+        )
+
+        self.assertEqual([pick.row for pick in rows], [3])
+        self.assertEqual(rows[0].source.mode, "mixed")
+        rng.choices.assert_not_called()
+
+    def test_less_liked_genres_get_fewer_chances_and_prefer_higher_rated_titles(self):
+        scores = np.array([0.70, 0.71, 0.90, 0.50])
+        index = {**self.index, "quality_scores": np.array([0.95, 0.62, 0.80, 0.80])}
+        rng = MagicMock()
+        rng.random.return_value = 0.40
+        rng.choices.return_value = [0]
+        options = {"rng": rng, "preferred_genres": ["Anime", "Other Animation"]}
+
+        neutral = recommender.select_recommendation_rows(
+            scores, scores, index, set(), set(), set(), 1, **options,
+        )
+        self.assertEqual(neutral[0].row, 1)
+        rng.reset_mock()
+
+        learned = recommender.select_recommendation_rows(
+            scores, scores, index, set(), set(), set(), 1, **options,
+            genre_like_rates={"Anime": 0.2, "Other Animation": 0.8},
+        )
+        weights = rng.choices.call_args.kwargs["weights"]
+        self.assertTrue(0 < weights[0] < weights[1])
+        self.assertEqual(learned[0].source.focused_genre, "Anime")
+        self.assertEqual(learned[0].row, 0)
+
+    def test_recommendations_pass_onboarding_genres_to_the_selector(self):
+        db = MagicMock()
+        db.get.return_value = SimpleNamespace(preferred_genres=["Anime", "Other Animation"])
+        db.execute.return_value.all.return_value = []
+        db.scalars.return_value.all.return_value = self.rows
+        rng = MagicMock()
+        rng.random.return_value = 0.40
+        rng.choices.return_value = [1]
+
+        with patch.object(recommender, "random", rng):
+            recommendations = recommender.get_recommendations(1, db, self.index, limit=1)
+
+        rng.choices.assert_called_once_with([0, 1], weights=[0.60, 0.60], k=1)
+        [(media, source)] = recommendations
+        self.assertEqual(media.id, 30)
+        self.assertEqual(source.focused_genre, "Other Animation")
 
 
 class PreferenceApiTests(unittest.TestCase):

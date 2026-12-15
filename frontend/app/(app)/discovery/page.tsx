@@ -6,7 +6,7 @@ import { DetailsCard } from "@/components/DetailsCard";
 import { ShareTitleButton } from "@/components/ShareTitleButton";
 import { Heart, X, ArrowRight, RotateCcw, Undo2 } from "lucide-react";
 import { getRec, sendFeedback, getOnboarding, saveOnboarding, undoFeedback, recordMediaDisplay } from "@/lib/api";
-import type { MediaItem, OnboardingStatus } from "@/lib/types/media";
+import type { RecommendationItem, OnboardingStatus } from "@/lib/types/media";
 import { useSession } from "next-auth/react";
 
 const RECOMMENDATION_BATCH_SIZE = 3;
@@ -19,6 +19,18 @@ type DisplayEvent = {
   inFlight: boolean;
 };
 
+function getDisplayEvent(previous: DisplayEvent | null, userId: string, mediaId: number): DisplayEvent {
+  if (previous?.userId === userId && previous.mediaId === mediaId) return previous;
+
+  return {
+    userId,
+    mediaId,
+    eventId: crypto.randomUUID(),
+    recorded: false,
+    inFlight: false,
+  };
+}
+
 const GENRES = [
   "Action", "Adventure", "Anime", "Other Animation", "Comedy", "Crime",
   "Documentary", "Drama", "Family", "Fantasy", "History", "Horror", "Kids",
@@ -27,7 +39,7 @@ const GENRES = [
   "Politics", "Western",
 ];
 
-async function fetchRecommendationBatch(existingIds = new Set<number>()): Promise<MediaItem[]> {
+async function fetchRecommendationBatch(existingIds = new Set<number>()): Promise<RecommendationItem[]> {
   const needed = Math.max(0, RECOMMENDATION_BATCH_SIZE - existingIds.size);
   if (needed == 0) return [];
 
@@ -41,8 +53,8 @@ export default function DiscoveryPage() {
   const cardArea = useRef<HTMLDivElement>(null);
   const currentDisplay = useRef<DisplayEvent | null>(null);
 
-  const [item, setItem] = useState<MediaItem | null>(null);
-  const [queue, setQueue] = useState<MediaItem[]>([]);
+  const [item, setItem] = useState<RecommendationItem | null>(null);
+  const [queue, setQueue] = useState<RecommendationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
@@ -52,10 +64,11 @@ export default function DiscoveryPage() {
   const [canUndo, setCanUndo] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [lastFeedbackItem, setLastFeedbackItem] = useState<MediaItem | null>(
+  const [lastFeedbackItem, setLastFeedbackItem] = useState<RecommendationItem | null>(
     null
   );
   const mediaId = item?.id ?? null;
+  const recommendation = item?.recommendation;
   const userId = session?.user?.id ? String(session.user.id) : null;
 
   useEffect(() => {
@@ -67,18 +80,7 @@ export default function DiscoveryPage() {
     const element = cardArea.current;
     if (loading || error || !element) return;
 
-    const previous = currentDisplay.current;
-    const event: DisplayEvent =
-      previous && previous.userId === userId && previous.mediaId === mediaId
-        ? previous
-        : {
-            userId,
-            mediaId,
-            eventId: crypto.randomUUID(),
-            recorded: false,
-            inFlight: false,
-          };
-
+    const event = getDisplayEvent(currentDisplay.current, userId, mediaId);
     currentDisplay.current = event;
     let cancelled = false;
     let inView = false;
@@ -96,7 +98,7 @@ export default function DiscoveryPage() {
 
       event.inFlight = true;
       try {
-        await recordMediaDisplay(event.mediaId, event.eventId);
+        await recordMediaDisplay(event.mediaId, event.eventId, recommendation);
         event.recorded = true;
       } catch (err) {
         console.warn("Failed to record displayed media:", err);
@@ -127,7 +129,7 @@ export default function DiscoveryPage() {
       document.removeEventListener("visibilitychange", recordVisibleCard);
       window.removeEventListener("online", recordVisibleCard);
     };
-  }, [userId, mediaId, loading, error]);
+  }, [userId, mediaId, recommendation, loading, error]);
 
   useEffect(() => {
     let cancelled = false;
@@ -192,16 +194,23 @@ export default function DiscoveryPage() {
   }
 
   async function handleFeedback(action: "like" | "dislike") {
-    if (!item || !session?.user?.id || submitting || undoing) return;
+    if (!item || !userId || submitting || undoing) return;
 
     const feedbackItem = item;
+    const event = getDisplayEvent(currentDisplay.current, userId, feedbackItem.id);
+    currentDisplay.current = event;
     setSubmitting(true);
 
     try {
       await sendFeedback({
         media_id: feedbackItem.id,
         action,
+        display: {
+          event_id: event.eventId,
+          recommendation: feedbackItem.recommendation,
+        },
       });
+      event.recorded = true;
     } catch (err) {
       console.error("Feedback was not saved:", err);
       setSubmitting(false);

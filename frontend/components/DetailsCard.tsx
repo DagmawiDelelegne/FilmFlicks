@@ -38,6 +38,7 @@ function DetailInfo({
 
 type DetailsCardProps = {
   item: MediaItem;
+  actions?: ReactNode;
   onClose?: () => void;
   titleId?: string;
   opaque?: boolean;
@@ -45,6 +46,7 @@ type DetailsCardProps = {
 
 export function DetailsCard({
   item,
+  actions,
   onClose,
   titleId,
   opaque = false,
@@ -78,13 +80,14 @@ export function DetailsCard({
           onClose ? "pr-14 sm:pr-16" : ""
         }`}
       >
-        <div className="max-w-2xl">
+        <div className="min-w-0 max-w-2xl">
           <h2
             id={titleId}
-            className="text-3xl font-semibold tracking-tight text-white sm:text-4xl"
+            className="break-words text-3xl font-semibold tracking-tight text-white sm:text-4xl"
           >
             {item.title}
           </h2>
+          {actions}
           <p className="mt-4 text-sm leading-7 text-white/75 sm:text-[15px]">
             {overview}
           </p>

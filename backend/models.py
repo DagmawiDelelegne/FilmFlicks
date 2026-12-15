@@ -24,6 +24,10 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    friend_code: Mapped[str] = mapped_column(
+        Text, unique=True, nullable=False,
+        server_default=text("upper(left(replace(gen_random_uuid()::text, '-', ''), 12))"),
+    )
     email: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     name: Mapped[str] = mapped_column(Text,nullable=False,default="")
@@ -130,6 +134,9 @@ class MediaDisplay(Base):
         nullable=False,
     )
     event_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    selection_mode: Mapped[str | None] = mapped_column(Text)
+    focused_genre: Mapped[str | None] = mapped_column(Text)
+    feedback: Mapped[str | None] = mapped_column(Text)
     displayed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -156,6 +163,9 @@ class LatestFeedback(Base):
     user_id : Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"),primary_key=True)
     media_id: Mapped[int] = mapped_column(ForeignKey("media.id", ondelete="CASCADE"), nullable=False)
     feedback: Mapped[str] = mapped_column(Text, nullable=False)
+    display_id: Mapped[int | None] = mapped_column(
+        ForeignKey("media_displays.id", ondelete="SET NULL")
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,
         nullable=False,
@@ -179,4 +189,17 @@ class UserMediaFeedback(Base):
     )
     __table_args__ = (
         CheckConstraint("feedback IN ('like', 'dislike')", name="valid_user_media_feedback"),
+    )
+
+class AccountLink(Base):
+    __tablename__ = "account_link"
+
+    user_a_id : Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    user_b_id : Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    requested_by : Mapped[int] = mapped_column()
+    linked_status : Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"))
+
+    __table_args__ = (
+        CheckConstraint("requested_by IN (user_a_id, user_b_id)", name="check_sender"),
+        CheckConstraint("user_a_id < user_b_id")
     )

@@ -4,17 +4,19 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI, HTTPException, Depends, Header, Path, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
-from sqlalchemy import select, case, delete, desc, func
+from sqlalchemy import select, case, delete, desc, func, update
 from sqlalchemy.dialects.postgresql import insert
 from contextlib import asynccontextmanager
 from recommender import get_recommendations, build_recommender_index
 
 from dotenv import load_dotenv
 
-from schemas import MediaItem,OAuthLoginIn,UserOut,LikePayload, PaginatedMediaResponse, FeedbackPayload, AccountOut
-from schemas import LikedListShareStatus, MediaDisplayIn, MediaDisplayOut, MediaType
+from schemas import MediaItem,OAuthLoginIn,UserOut,LikePayload, PaginatedMediaResponse, FeedbackPayload, AccountOut, AccountsLinkPayload
+from schemas import DisplayAttribution, LikedListShareStatus, MediaDisplayIn, MediaDisplayOut, MediaType, RecommendationItem
+from schemas import AccountLinks, FriendCodeInvite, LinkedAccount
+from schemas import SharedTitle, TitleFeedback
 from models import Media, User, UserAuthAccount, UserMediaFeedback, LatestFeedback
-from models import LikedListShare, MediaDisplay
+from models import LikedListShare, MediaDisplay, AccountLink
 from database import sessionLocal
 from helpers import (
     get_preference_categories,
@@ -331,6 +333,7 @@ def require_share_viewer(
 ):
     if db.get(User, viewer_id) is None:
         raise HTTPException(status_code=401, detail="Account not found")
+    return viewer_id
 
 
 @api.get("/api/shares/liked-list/{token}", response_model=PaginatedMediaResponse)
@@ -347,11 +350,11 @@ def view_liked_list_share(
     return liked_media_page(db, user_id, page, limit, shared=True)
 
 
-@api.get("/api/shares/titles/{media_type}/{tmdb_id}", response_model=MediaItem)
+@api.get("/api/shares/titles/{media_type}/{tmdb_id}", response_model=SharedTitle)
 def view_title_share(
     media_type: MediaType,
     tmdb_id: int = Path(gt=0, le=2_147_483_647),
-    _=Depends(require_share_viewer),
+    viewer_id: int = Depends(require_share_viewer),
     db: Session = Depends(get_db),
 ):
     media = db.scalar(select(Media).where(
@@ -361,7 +364,11 @@ def view_title_share(
     ))
     if media is None:
         raise HTTPException(status_code=404, detail="Title not found")
-    return media_to_api_item(media)
+    feedback = db.get(UserMediaFeedback, (viewer_id, media.id))
+    return SharedTitle(
+        **media_to_api_item(media).model_dump(),
+        viewer_feedback=feedback.feedback if feedback else None,
+    )
 
 # updates or addes to the user's feedback table
 @api.post("/api/likes")
@@ -410,7 +417,7 @@ def liked_count(
     return {"count": count or 0}
 
 
-@api.get("/api/rec/{user_id}", response_model=list[MediaItem])
+@api.get("/api/rec/{user_id}", response_model=list[RecommendationItem])
 def recommended_media(
     user_id: int,
     request: Request,
@@ -425,7 +432,51 @@ def recommended_media(
         limit=limit,
         exclude_ids=exclude_ids
         )
-    return [media_to_api_item(media) for media in recommendations]
+    return [
+        RecommendationItem(**media_to_api_item(media).model_dump(), recommendation=source)
+        for media, source in recommendations
+    ]
+
+
+def get_or_create_display(
+    user_id: int,
+    media_id: int,
+    attribution: DisplayAttribution,
+    db: Session,
+) -> int:
+    source = attribution.recommendation
+    statement = (
+        insert(MediaDisplay)
+        .values(
+            user_id=user_id,
+            media_id=media_id,
+            event_id=attribution.event_id,
+            selection_mode=source.mode if source else None,
+            focused_genre=source.focused_genre if source else None,
+        )
+        .on_conflict_do_nothing(
+            constraint="uq_media_displays_user_event",
+        )
+        .returning(MediaDisplay.id)
+    )
+
+    display_id = db.scalar(statement)
+
+    if display_id is not None:
+        return display_id
+
+    existing = db.execute(
+        select(MediaDisplay.id, MediaDisplay.media_id).where(
+            MediaDisplay.user_id == user_id,
+            MediaDisplay.event_id == attribution.event_id,
+        )
+    ).one()
+    if existing.media_id != media_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Event ID already belongs to another media item",
+        )
+    return existing.id
 
 
 @api.post("/api/displays/{user_id}", response_model=dict[str, bool])
@@ -441,34 +492,7 @@ def record_display(
     if db.get(Media, payload.media_id) is None:
         raise HTTPException(status_code=404, detail="Media not found")
 
-    statement = (
-        insert(MediaDisplay)
-        .values(
-            user_id=user_id,
-            media_id=payload.media_id,
-            event_id=payload.event_id,
-        )
-        .on_conflict_do_nothing(
-            constraint="uq_media_displays_user_event",
-        )
-        .returning(MediaDisplay.id)
-    )
-
-    display_id = db.scalar(statement)
-
-    if display_id is None:
-        existing_media_id = db.scalar(
-            select(MediaDisplay.media_id).where(
-                MediaDisplay.user_id == user_id,
-                MediaDisplay.event_id == payload.event_id,
-            )
-        )
-        if existing_media_id != payload.media_id:
-            raise HTTPException(
-                status_code=409,
-                detail="Event ID already belongs to another media item",
-            )
-
+    get_or_create_display(user_id, payload.media_id, payload, db)
     db.commit()
     return {"ok": True}
 
@@ -494,13 +518,50 @@ def recent_displays(
         for display in displays
     ]
 
+@api.put("/api/feedback")
+def set_title_feedback(
+    payload: TitleFeedback,
+    _: bool = Depends(require_internal_secret),
+    db: Session = Depends(get_db),
+):
+    """Set or clear the viewer's choice without recording a Discovery swipe."""
+    if db.get(User, payload.user_id, with_for_update={"key_share": True}) is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    media = db.get(Media, payload.media_id)
+    if media is None or media.adult is not False:
+        raise HTTPException(status_code=404, detail="Title not found")
+
+    current = db.get(UserMediaFeedback, (payload.user_id, payload.media_id))
+    if (current.feedback if current else None) == payload.feedback:
+        return {"ok": True}
+
+    if payload.feedback is None:
+        db.delete(current)
+    elif current is None:
+        db.add(UserMediaFeedback(
+            user_id=payload.user_id, media_id=payload.media_id, feedback=payload.feedback,
+        ))
+    else:
+        current.feedback = payload.feedback
+        current.created_at = func.now()
+
+    # A previous swipe on this same title must never undo a newer explicit choice.
+    db.execute(delete(LatestFeedback).where(
+        LatestFeedback.user_id == payload.user_id,
+        LatestFeedback.media_id == payload.media_id,
+    ))
+    db.commit()
+    return {"ok": True}
+
+
 @api.post("/api/feedback")
 def save_feedback(
     payload: FeedbackPayload,
     _: bool = Depends(require_internal_secret),
     db: Session = Depends(get_db),
 ):
-    user = db.get(User, payload.user_id)
+    # Serialize swipes and Undo while allowing display inserts to reference the user.
+    user = db.get(User, payload.user_id, with_for_update={"key_share": True})
 
     if user is None:
         raise HTTPException(
@@ -512,6 +573,13 @@ def save_feedback(
 
     if not media:
         raise HTTPException(status_code=404, detail="Media not found")
+
+    display_id = None
+    if payload.display is not None:
+        display_id = get_or_create_display(payload.user_id, payload.media_id, payload.display, db)
+        db.execute(
+            update(MediaDisplay).where(MediaDisplay.id == display_id).values(feedback=payload.feedback)
+        )
 
     feedback = db.get(UserMediaFeedback, (payload.user_id, payload.media_id))
 
@@ -531,11 +599,13 @@ def save_feedback(
         latest_feedback.media_id = payload.media_id
         latest_feedback.feedback = payload.feedback
         latest_feedback.updated_at = func.now()
+        latest_feedback.display_id = display_id
     else:
         latest_feedback = LatestFeedback(
             user_id=payload.user_id,
             media_id=payload.media_id,
             feedback=payload.feedback,
+            display_id=display_id,
         )
         db.add(latest_feedback)
 
@@ -549,6 +619,7 @@ def undo_latest_feedback(
     _: bool = Depends(require_internal_secret),
     db: Session = Depends(get_db),
 ):
+    db.get(User, user_id, with_for_update={"key_share": True})
     latest_feedback = db.get(LatestFeedback, user_id)
 
     if not latest_feedback:
@@ -558,6 +629,13 @@ def undo_latest_feedback(
 
     if feedback and feedback.feedback == latest_feedback.feedback:
         db.delete(feedback)
+
+    if latest_feedback.display_id is not None:
+        db.execute(
+            update(MediaDisplay)
+            .where(MediaDisplay.id == latest_feedback.display_id, MediaDisplay.user_id == user_id)
+            .values(feedback=None)
+        )
 
     db.delete(latest_feedback)
     db.commit()
@@ -696,3 +774,164 @@ def feedback_stat(user_id : int,
             counts["disliked"] += 1
 
     return counts
+
+
+@api.get("/api/accounts-links/{user_id}", response_model=AccountLinks)
+def account_links(
+    user_id: int,
+    _: bool = Depends(require_internal_secret),
+    db: Session = Depends(get_db),
+):
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    other_id = case(
+        (AccountLink.user_a_id == user_id, AccountLink.user_b_id),
+        else_=AccountLink.user_a_id,
+    )
+    statement = (
+        select(User.id, User.name, User.picture, AccountLink.linked_status, AccountLink.requested_by)
+        .select_from(AccountLink)
+        .join(User, User.id == other_id)
+        .where((AccountLink.user_a_id == user_id) | (AccountLink.user_b_id == user_id))
+        .order_by(func.lower(User.name), User.id)
+    )
+    connections = []
+    for row in db.execute(statement):
+        status = "linked"
+        if not row.linked_status:
+            status = "outgoing" if row.requested_by == user_id else "incoming"
+        connections.append(LinkedAccount(
+            id=row.id, name=row.name or "FilmFlicks member", picture=row.picture, status=status,
+        ))
+    return AccountLinks(friend_code=user.friend_code, connections=connections)
+
+
+@api.post("/api/accounts-links")
+def accounts_link(
+    payload: FriendCodeInvite | AccountsLinkPayload,
+    _: bool = Depends(require_internal_secret),
+    db: Session = Depends(get_db),
+):
+    requester_id = payload.requester_id
+    if isinstance(payload, FriendCodeInvite):
+        recipient_id = db.scalar(select(User.id).where(User.friend_code == payload.friend_code))
+        if recipient_id is None:
+            raise HTTPException(status_code=404, detail="No account found for that friend code.")
+    else:
+        recipient_id = payload.recipient_id
+
+    if requester_id == recipient_id:
+        raise HTTPException(status_code=400, detail="Enter your friend's code instead of your own.")
+    pair = tuple(sorted((requester_id, recipient_id)))
+    # Lock the two accounts in a consistent order while creating the relationship.
+    users = db.scalars(
+        select(User.id).where(User.id.in_(pair)).order_by(User.id)
+        .with_for_update(read=True, key_share=True)
+    ).all()
+    if len(users) != 2:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    # Simultaneous requests in either direction must preserve the original sender.
+    created = db.scalar(
+        insert(AccountLink)
+        .values(user_a_id=pair[0], user_b_id=pair[1], requested_by=requester_id)
+        .on_conflict_do_nothing(index_elements=[AccountLink.user_a_id, AccountLink.user_b_id])
+        .returning(AccountLink.requested_by)
+    )
+    if created is None:
+        existing = db.get(AccountLink, pair)
+        if existing is None:
+            raise HTTPException(status_code=409, detail="Request changed. Please try again.")
+        if isinstance(payload, FriendCodeInvite):
+            if existing.linked_status:
+                raise HTTPException(status_code=409, detail="You are already linked.")
+            if existing.requested_by != requester_id:
+                raise HTTPException(status_code=409, detail="This friend already sent you a request.")
+        return {"linked_status": existing.linked_status}
+
+    db.commit()
+    return {"linked_status": False}
+
+
+@api.patch("/api/accounts-links")
+def link_accept(
+    payload: AccountsLinkPayload,
+    _: bool = Depends(require_internal_secret),
+    db: Session = Depends(get_db),
+):
+    pair = tuple(sorted((payload.requester_id, payload.recipient_id)))
+    link = db.get(AccountLink, pair, with_for_update=True)
+    if link is None:
+        raise HTTPException(status_code=404, detail="This request is no longer available.")
+    if payload.recipient_id == link.requested_by:
+        raise HTTPException(status_code=403, detail="Only the recipient can accept.")
+    link.linked_status = True
+    db.commit()
+    return {"linked_status": True}
+
+
+@api.delete("/api/accounts-unlink")
+def accounts_unlink(
+    payload: AccountsLinkPayload,
+    _: bool = Depends(require_internal_secret),
+    db: Session = Depends(get_db),
+):
+    pair = tuple(sorted((payload.requester_id, payload.recipient_id)))
+    link = db.get(AccountLink, pair, with_for_update=True)
+    if link is None:
+        raise HTTPException(status_code=404, detail="This connection is no longer available.")
+    db.delete(link)
+    db.commit()
+    return {"ok": True}
+
+
+@api.get("/api/mutual-likes", response_model=PaginatedMediaResponse | list[MediaItem])
+def mutual_likes(
+    requester_id: int = Query(gt=0, le=2_147_483_647),
+    recipient_id: int = Query(gt=0, le=2_147_483_647),
+    page: int | None = Query(default=None, ge=1, le=100_000),
+    limit: int = Query(default=12, ge=1, le=50),
+    _: bool = Depends(require_internal_secret),
+    db: Session = Depends(get_db),
+):
+    pair = tuple(sorted((requester_id, recipient_id)))
+    link = db.get(AccountLink, pair, with_for_update={"read": True})
+    if link is None or not link.linked_status:
+        raise HTTPException(
+            status_code=403,
+            detail="An accepted account link is required to view mutual likes.",
+        )
+
+    mutual = (
+        select(
+            UserMediaFeedback.media_id,
+            func.max(UserMediaFeedback.created_at).label("matched_at"),
+        )
+        .where(
+            UserMediaFeedback.user_id.in_(pair),
+            UserMediaFeedback.feedback == "like",
+        )
+        .group_by(UserMediaFeedback.media_id)
+        .having(func.count() == 2)
+        .subquery()
+    )
+    titles = (
+        select(Media)
+        .join(mutual, mutual.c.media_id == Media.id)
+        .where(Media.adult.is_(False))
+    )
+    ordered = titles.order_by(mutual.c.matched_at.desc(), Media.id)
+    if page is None:
+        return [media_to_api_item(media) for media in db.scalars(ordered)]
+
+    total = db.scalar(titles.with_only_columns(func.count(), maintain_column_froms=True)) or 0
+    items = db.scalars(ordered.offset((page - 1) * limit).limit(limit))
+    return PaginatedMediaResponse(
+        items=[media_to_api_item(media) for media in items],
+        page=page,
+        limit=limit,
+        has_next=page * limit < total,
+        total_pages=(total + limit - 1) // limit,
+    )

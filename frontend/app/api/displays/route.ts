@@ -53,6 +53,7 @@ export async function POST(request: Request) {
         body: JSON.stringify({
           media_id: body.media_id,
           event_id: body.event_id,
+          recommendation: "recommendation" in body ? body.recommendation : undefined,
         }),
         cache: "no-store",
       },

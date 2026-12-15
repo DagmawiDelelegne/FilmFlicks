@@ -5,9 +5,10 @@ import { notFound } from "next/navigation";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { SharedSignIn } from "@/app/share/SharedSignIn";
 import { DetailsCard } from "@/components/DetailsCard";
+import { TitleFeedbackButtons } from "@/components/TitleFeedbackButtons";
 import { requestSharingBackend } from "@/lib/server/sharing";
 import { sharedPosterUrl, titleSharePath } from "@/lib/sharing";
-import type { MediaItem } from "@/lib/types/media";
+import type { SharedTitle } from "@/lib/types/media";
 
 export default async function SharedTitlePage({
   params,
@@ -29,7 +30,7 @@ export default async function SharedTitlePage({
   const response = await requestSharingBackend(`titles/${mediaType}/${id}?${query}`);
   if (response.status === 404 || response.status === 401) notFound();
   if (!response.ok) throw new Error("Unable to load the shared title");
-  const item: MediaItem = await response.json();
+  const item: SharedTitle = await response.json();
 
   return (
     <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
@@ -42,7 +43,17 @@ export default async function SharedTitlePage({
           height={360}
           className="mx-auto aspect-[2/3] w-full max-w-60 rounded-xl bg-white/5 object-cover"
         />
-        <DetailsCard item={item} opaque />
+        <DetailsCard
+          item={item}
+          opaque
+          actions={
+            <TitleFeedbackButtons
+              key={item.id}
+              mediaId={item.id}
+              initialFeedback={item.viewer_feedback}
+            />
+          }
+        />
       </div>
     </section>
   );

@@ -32,6 +32,14 @@ class RecommendationSource(BaseModel):
 class RecommendationItem(MediaItem):
     recommendation: RecommendationSource
 
+class SharedTitle(MediaItem):
+    viewer_feedback: Literal["like", "dislike"] | None
+
+class TitleFeedback(BaseModel):
+    user_id: int = Field(gt=0, le=2_147_483_647)
+    media_id: int = Field(gt=0, le=2_147_483_647)
+    feedback: Literal["like", "dislike"] | None
+
 class PaginatedMediaResponse(BaseModel):
     items: list[MediaItem]
     page: int
@@ -89,5 +97,22 @@ class MediaDisplayOut(BaseModel):
     displayed_at: datetime
 
 class AccountsLinkPayload(BaseModel):
-    recipient_id: int
-    requester_id: int
+    recipient_id: int = Field(gt=0, le=2_147_483_647)
+    requester_id: int = Field(gt=0, le=2_147_483_647)
+
+
+class FriendCodeInvite(BaseModel):
+    requester_id: int = Field(gt=0, le=2_147_483_647)
+    friend_code: str = Field(pattern=r"^[0-9A-F]{12}$")
+
+
+class LinkedAccount(BaseModel):
+    id: int
+    name: str
+    picture: str
+    status: Literal["incoming", "outgoing", "linked"]
+
+
+class AccountLinks(BaseModel):
+    friend_code: str
+    connections: list[LinkedAccount]

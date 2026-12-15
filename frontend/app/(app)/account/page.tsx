@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useEffect, useState, useRef } from "react";
 import LogoutButton from "@/components/LogoutButton";
+import { LinkedAccounts } from "@/components/LinkedAccounts";
 import { getAccount, deleteAccount } from "@/lib/api";
 import type { Account } from "@/lib/types/media";
 import Link from "next/link";
@@ -134,6 +135,8 @@ export default function AccountPage() {
         </section>
       )}
       
+      {account && <LinkedAccounts key={account.id} />}
+
       <Link
         href="/stats"
         className="flex items-center gap-4 rounded-2xl

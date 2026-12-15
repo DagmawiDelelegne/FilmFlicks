@@ -19,7 +19,7 @@ with patch.dict(os.environ, {
 }):
     import api_server_pg
     from database import Base
-    from models import Media, User, UserMediaFeedback
+    from models import Media, MediaDisplay, User, UserMediaFeedback
 
 
 @unittest.skipUnless(
@@ -93,6 +93,68 @@ class SharingTests(unittest.TestCase):
     def view_list(self, token, viewer_id=2, **params):
         return self.client.get(f"/api/shares/liked-list/{token}", params={"viewer_id": viewer_id, **params}, headers=self.headers)
 
+    def links(self, user_id):
+        response = self.client.get(f"/api/accounts-links/{user_id}", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def invite(self, sender, code):
+        return self.client.post("/api/accounts-links", headers=self.headers, json={
+            "requester_id": sender, "friend_code": code,
+        })
+
+    def mutual(self, viewer, friend, **params):
+        return self.client.get("/api/mutual-likes", headers=self.headers, params={
+            "requester_id": viewer, "recipient_id": friend, **params,
+        })
+
+    def test_friend_code_invites_require_consent_and_can_be_canceled(self):
+        self.assertEqual(self.client.get("/api/accounts-links/1").status_code, 401)
+        first, second = self.links(1), self.links(2)
+        self.assertRegex(first["friend_code"], r"^[A-F0-9]{12}$")
+        self.assertNotEqual(first["friend_code"], second["friend_code"])
+        self.assertEqual(self.invite(1, first["friend_code"]).status_code, 400)
+        self.assertEqual(self.invite(3, first["friend_code"]).status_code, 404)
+        self.assertEqual(self.invite(1, "invalid").status_code, 422)
+        for _ in range(2):
+            self.assertEqual(self.invite(2, first["friend_code"]).json(), {"linked_status": False})
+        self.assertEqual(self.invite(1, second["friend_code"]).status_code, 409)
+        [sender] = self.links(1)["connections"]
+        self.assertEqual(sender, {"id": 2, "name": "Viewer", "picture": "", "status": "incoming"})
+        self.assertEqual(self.links(2)["connections"][0]["status"], "outgoing")
+        self.assertEqual(self.mutual(2, 1).status_code, 403)
+        pair = {"requester_id": 1, "recipient_id": 2}
+        self.assertEqual(self.client.patch("/api/accounts-links", headers=self.headers, json=pair).status_code, 403)
+        self.assertEqual(self.client.request("DELETE", "/api/accounts-unlink", headers=self.headers, json=pair).status_code, 200)
+        self.assertEqual(self.links(1)["connections"], [])
+        self.assertEqual(self.links(2)["connections"], [])
+
+    def test_linked_accounts_see_only_current_mutual_likes_in_match_order(self):
+        self.invite(2, self.links(1)["friend_code"])
+        pair = {"requester_id": 2, "recipient_id": 1}
+        accepted = self.client.patch("/api/accounts-links", headers=self.headers, json=pair)
+        self.assertEqual(accepted.json(), {"linked_status": True})
+        self.assertEqual(self.links(2)["connections"][0]["status"], "linked")
+        self.assertEqual(self.mutual(1, 2).json(), [])
+        self.assertEqual(self.mutual(1, 3).status_code, 403)
+        for user_id, media_id in [(2, 11), (2, 13), (2, 10), (1, 12)]:
+            result = self.client.post("/api/likes", headers=self.headers, json={
+                "user_id": user_id, "media_id": media_id,
+            })
+            self.assertEqual(result.status_code, 200)
+        for viewer, friend in ((1, 2), (2, 1)):
+            self.assertEqual([item["id"] for item in self.mutual(viewer, friend).json()], [12, 10])
+            page = self.mutual(viewer, friend, page=2, limit=1).json()
+            self.assertEqual(page["total_pages"], 2)
+            self.assertEqual([item["id"] for item in page["items"]], [10])
+        self.client.delete("/api/likes/1/12", headers=self.headers)
+        self.assertEqual([item["id"] for item in self.mutual(2, 1).json()], [10])
+        self.client.request("DELETE", "/api/accounts-unlink", headers=self.headers, json=pair)
+        self.assertEqual(self.mutual(2, 1).status_code, 403)
+        self.assertEqual(self.mutual(1, 2).status_code, 403)
+        for user_id in (1, 2):
+            self.assertIn(10, self.client.get(f"/api/likes/{user_id}/ids", headers=self.headers).json())
+
     def test_share_requires_trusted_server_and_active_viewer(self):
         token = self.manage("POST").json()["token"]
         self.assertEqual(self.client.get(f"/api/shares/liked-list/{token}?viewer_id=2").status_code, 401)
@@ -108,6 +170,50 @@ class SharingTests(unittest.TestCase):
             self.assertEqual(response.json()["title"], title)
             self.assertEqual(response.json()["tmdb_id"], 123)
         self.assertEqual(self.client.get("/api/shares/titles/movie/789?viewer_id=2", headers=self.headers).status_code, 404)
+
+    def test_shared_title_feedback_is_personal_and_can_be_changed_or_cleared(self):
+        def title(viewer_id, kind="movie"):
+            return self.client.get(
+                f"/api/shares/titles/{kind}/123?viewer_id={viewer_id}", headers=self.headers,
+            ).json()
+
+        shared = title(2)
+        self.assertIsNone(shared["viewer_feedback"])
+        self.assertEqual(title(1)["viewer_feedback"], "like")
+        for choice in ("like", "like", "dislike", None, None):
+            response = self.client.put("/api/feedback", headers=self.headers, json={
+                "user_id": 2, "media_id": shared["id"], "feedback": choice,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(title(2)["viewer_feedback"], choice)
+            self.assertIsNone(title(2, "tv")["viewer_feedback"])
+            self.assertEqual(title(1)["viewer_feedback"], "like")
+            liked = self.client.get("/api/likes/2/ids", headers=self.headers).json()
+            self.assertEqual(shared["id"] in liked, choice == "like")
+        with Session(self.engine) as db:
+            self.assertIsNone(db.get(UserMediaFeedback, (2, shared["id"])))
+            self.assertEqual(db.query(MediaDisplay).count(), 0)
+
+    def test_shared_choice_preserves_undo_for_a_different_discovery_swipe(self):
+        swipe = {"user_id": 2, "media_id": 11, "feedback": "dislike"}
+        self.assertEqual(self.client.post("/api/feedback", headers=self.headers, json=swipe).status_code, 200)
+        choice = {"user_id": 2, "media_id": 10, "feedback": "like"}
+        self.assertEqual(self.client.put("/api/feedback", headers=self.headers, json=choice).status_code, 200)
+        self.assertEqual(self.client.post("/api/undo/2", headers=self.headers).status_code, 200)
+        with Session(self.engine) as db:
+            self.assertIsNone(db.get(UserMediaFeedback, (2, 11)))
+            self.assertEqual(db.get(UserMediaFeedback, (2, 10)).feedback, "like")
+
+    def test_title_feedback_rejects_invalid_requests_without_clearing_the_choice(self):
+        payload = {"user_id": 2, "media_id": 12}
+        self.assertEqual(self.client.put("/api/feedback", json={**payload, "feedback": None}).status_code, 401)
+        for extra, status in [({}, 422), ({"feedback": "skip"}, 422),
+                              ({"media_id": 13, "feedback": "like"}, 404),
+                              ({"user_id": 999, "feedback": "like"}, 404)]:
+            response = self.client.put("/api/feedback", headers=self.headers, json={**payload, **extra})
+            self.assertEqual(response.status_code, status)
+        with Session(self.engine) as db:
+            self.assertEqual(db.get(UserMediaFeedback, (2, 12)).feedback, "like")
 
     def test_liked_list_is_opt_in_and_reflects_new_likes_and_removals(self):
         self.assertEqual(self.manage("GET").json(), {"token": None})

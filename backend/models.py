@@ -24,6 +24,10 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    friend_code: Mapped[str] = mapped_column(
+        Text, unique=True, nullable=False,
+        server_default=text("upper(left(replace(gen_random_uuid()::text, '-', ''), 12))"),
+    )
     email: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     name: Mapped[str] = mapped_column(Text,nullable=False,default="")

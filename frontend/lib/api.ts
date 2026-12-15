@@ -1,4 +1,4 @@
-import type { FeedbackPaylaod, PaginatedMediaResponse, OnboardingStatus, Account, RecommendationItem, RecommendationSource } from "./types/media";
+import type { FeedbackPaylaod, PaginatedMediaResponse, OnboardingStatus, Account, RecommendationItem, RecommendationSource, TitleFeedback } from "./types/media";
 
 
 
@@ -42,6 +42,15 @@ export async function sendFeedback(payload: FeedbackPaylaod): Promise<void> {
                  body: JSON.stringify(payload),});
 
         if (!res.ok) throw new Error(`sendFeedback failed: ${res.status}`);
+}
+
+export async function setTitleFeedback(mediaId: number, action: TitleFeedback): Promise<void> {
+  const res = await fetch("/api/feedback", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ media_id: mediaId, action }),
+  });
+  if (!res.ok) throw new Error(`setTitleFeedback failed: ${res.status}`);
 }
 
 export async function getLikedMedia(page: number, limit = 10): Promise<PaginatedMediaResponse> {

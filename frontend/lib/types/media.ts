@@ -34,6 +34,9 @@ export type FeedbackPaylaod ={
     };
 };
 
+export type TitleFeedback = FeedbackPaylaod["action"] | null;
+export type SharedTitle = MediaItem & { viewer_feedback: TitleFeedback };
+
 export type PaginatedMediaResponse = {
     items: MediaItem[];
     page: number;

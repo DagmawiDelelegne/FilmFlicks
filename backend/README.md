@@ -1,4 +1,15 @@
-Backend setup steps so far, This assumes you have python3 already installed. Do this from the backend root
+# FilmFlicks backend
+
+The current app runs [FastAPI](api_server_pg.py) with PostgreSQL and uses [recommender.py](recommender.py) for Discovery. See the project README for [Docker setup](../README.md#run-locally-with-docker) and [how recommendations work](../README.md#how-recommendations-work).
+
+## Legacy SQLite and CSV backend
+
+The notes below describe the original group project. The current app does not require these CSV files or scripts.
+
+<details>
+<summary>Original setup and recommendation logic</summary>
+
+These steps assume Python 3 is installed. Run them from the backend directory.
 
 1. Create a virtual environment on your dev machine 
     - python3 -m (name_of_venv) venv #where name_of_venv is of your choosing
@@ -98,3 +109,5 @@ Functions in MovieBackend class:
 * **Function Called**: `backend.get_genre_stats()`
 * **Description**: A public endpoint that returns the tallies for every genre found in the user's liked list.
 * **Frontend Integration**: Designed for charting libraries (like Chart.js or Recharts). The frontend can map the object keys to labels and values to data slices for a pie or bar chart.
+
+</details>

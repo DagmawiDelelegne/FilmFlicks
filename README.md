@@ -1,17 +1,24 @@
 # FilmFlicks
 
-A media discovery app for movies, TV shows, and anime, with personalized recommendations based on genre preferences and user feedback.
+FilmFlicks recommends movies, TV shows, and anime based on your taste. Link accounts with a friend to find titles you both like.
 
 [Website](https://filmflicks.dagmawidelelegne.com)
 
 ## Features
 
-- Genre onboarding and content-based recommendations using cosine similarity across genres, keywords, and overviews.
-- Likes, dislikes, undo, and a small recommendation queue that excludes already queued titles.
-- Anime-aware preferences, release-period signals, and exploration for more varied recommendations.
-- Search and liked-media pages with posters, details, streaming availability, and pagination.
-- Personal statistics for liked genres, streaming services, and feedback totals.
-- Google sign-in, account management, account deletion, and a public About page with data-source credits.
+- Choose genres during onboarding, with separate options for Anime and Other Animation.
+- Browse recommendations in Discovery, open a card for details, and like, dislike, or undo your last swipe.
+- Search the catalog, check streaming availability, and browse your liked titles.
+- Share a title from Discovery or Liked. Signed-in recipients can like or dislike it on their own account.
+- Share your liked list with a link. Anyone who has the link and signs in can see updates until you turn off sharing.
+- Enter a friend’s code under **Account → Linked accounts**. Once they accept, **Liked → Mutual likes** shows only the titles you both liked, newest matches first. Either person can unlink.
+- Sign in with Google, view personal statistics, manage or delete your account, and visit the public About page for data credits.
+
+## How recommendations work
+
+The [recommender](backend/recommender.py) uses cosine similarity to match your selected genres and compare titles, keywords, and overviews encoded with TF-IDF. Close matches to your likes rank higher, while matches to your dislikes rank lower. Ratings, vote counts, popularity, and your preferences for genre, language, format, and release period also influence the ranking.
+
+When titles in your selected genres are available, Discovery draws each pick with a **50%** chance of focusing on one genre, **30%** of mixing interests, and **20%** of exploring. Genres with higher like rates on focused picks appear more often in that mode. Discovery favors variety by comparing candidates with recently shown and queued titles.
 
 ## Tech stack
 
@@ -52,7 +59,7 @@ BACKEND_INTERNAL_SECRET=use-the-same-value-as-INTERNAL_API_SECRET
 
 Use the same internal secret in both files. Compose supplies the database connection, backend URL, and local NextAuth URL. Configure Google's OAuth redirect URI as `http://localhost:3000/api/auth/callback/google`. Keep environment files out of Git.
 
-### 2. Build and initialize PostgreSQL
+### 2. Build the app and initialize or update PostgreSQL
 
 Run these commands from the repository root:
 
@@ -61,6 +68,8 @@ docker compose build backend frontend
 docker compose up -d --wait postgres
 docker compose run --rm --no-deps backend python create_tables.py
 ```
+
+For an existing local database, this step adds the account links table and assigns friend codes to existing users. If your catalog is already loaded, skip the import and run `docker compose up -d`.
 
 ### 3. Load the media catalog
 
@@ -89,7 +98,7 @@ docker compose up -d --build backend frontend
 
 [GitHub Actions](.github/workflows/ci.yml) runs backend tests, frontend lint/type checks, frontend tests, and a production build. When those checks pass on a push to `main`, the workflow publishes commit-tagged images to GHCR and deploys to EC2 through AWS Systems Manager.
 
-[The deployment script](scripts/deploy.sh) backs up PostgreSQL and the previous configuration, checks container health, and attempts an app rollback if startup fails. Production uses `docker-compose.production.yml`, `Caddyfile`, and a private `.env.production` on the server.
+[The deployment script](scripts/deploy.sh) backs up PostgreSQL and the previous configuration, runs `create_tables.py` to apply schema updates, checks container health, and attempts an app rollback if startup fails. Production uses `docker-compose.production.yml`, `Caddyfile`, and a private `.env.production` on the server.
 
 ## Screenshots
 
@@ -98,6 +107,7 @@ docker compose up -d --build backend frontend
 ![Search](docs/image-2.png)
 ![Account](docs/image-3.png)
 ![Stats](docs/image-4.png)
+
 ## Data sources
 
 Movie, TV, and anime metadata and posters come from [TMDB](https://www.themoviedb.org/). Streaming availability data is provided by [JustWatch](https://www.justwatch.com/) through TMDB.
@@ -117,4 +127,4 @@ FilmFlicks started as a collaborative group project developed by:
 
 ### Continued development
 
-After the initial group project, I continued developing FilmFlicks with the PostgreSQL migration, recommendation improvements, account features, and AWS deployment and CI/CD setup. The original app's features were developed collaboratively.
+After the group project, I migrated FilmFlicks to PostgreSQL, improved the recommender, added sharing and account linking, and set up CI/CD for AWS deployments.

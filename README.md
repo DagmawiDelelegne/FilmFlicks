@@ -25,7 +25,7 @@ When titles in your selected genres are available, Discovery draws each pick wit
 - **Frontend:** Next.js, React, TypeScript, Tailwind CSS, NextAuth.
 - **Backend:** Python, FastAPI, SQLAlchemy, scikit-learn.
 - **Database:** PostgreSQL 16.
-- **Deployment:** Docker Compose on AWS EC2, Caddy HTTPS, GitHub Actions, GHCR, and AWS Systems Manager.
+- **Deployment:** Docker Compose on InterServer, Caddy HTTPS, GitHub Actions, and GHCR.
 
 The current backend entry point is `backend/api_server_pg.py`. Older SQLite and CSV utilities remain from the original version.
 
@@ -96,9 +96,9 @@ docker compose up -d --build backend frontend
 
 ## Deployment
 
-[GitHub Actions](.github/workflows/ci.yml) runs backend tests, frontend lint/type checks, frontend tests, and a production build. When those checks pass on a push to `main`, the workflow publishes commit-tagged images to GHCR and deploys to EC2 through AWS Systems Manager.
+[GitHub Actions](.github/workflows/ci.yml) tests the backend, checks and builds the frontend, then publishes both images to GHCR on pushes to `main`. A commit status tells the InterServer VPS when both images are ready. The VPS checks the current `main` commit every five minutes. GitHub never needs a server login.
 
-[The deployment script](scripts/deploy.sh) backs up PostgreSQL and the previous configuration, runs `create_tables.py` to apply schema updates, checks container health, and attempts an app rollback if startup fails. Production uses `docker-compose.production.yml`, `Caddyfile`, and a private `.env.production` on the server.
+[InterServer setup and recovery](docs/interserver.md) covers automatic PostgreSQL backups, schema updates, health checks, and application rollback. Production uses `docker-compose.production.yml`, `Caddyfile`, and a private `.env.production` on the VPS.
 
 ## Screenshots
 
@@ -127,4 +127,4 @@ FilmFlicks started as a collaborative group project developed by:
 
 ### Continued development
 
-After the group project, I migrated FilmFlicks to PostgreSQL, improved the recommender, added sharing and account linking, and set up CI/CD for AWS deployments.
+After the group project, I migrated FilmFlicks to PostgreSQL, improved the recommender, added sharing and account linking, and set up CI/CD for production deployments.
